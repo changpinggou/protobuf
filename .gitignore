@@ -215,3 +215,7 @@ BenchmarkDotNet.Artifacts/
 # Clangd uses these common ephemeral files
 .cache
 compile_commands.json
+build-ios/
+install/
+ios-xcframework/
+protobuflite-ios-static-cpp.zip

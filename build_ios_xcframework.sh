@@ -19,7 +19,7 @@ rm -rf "${INSTALL_DIR}"
 mkdir -p "${OUTPUT_DIR}"
 
 # iOS 架构列表
-ARCHS=("arm64" "x86_64")
+ARCHS=("arm64" "arm64-simulator" "x86_64")
 
 # 检查 Xcode 是否安装
 if ! command -v xcodebuild &> /dev/null; then
@@ -51,16 +51,24 @@ for ARCH in "${ARCHS[@]}"; do
     # 确定是设备还是模拟器
     if [ "${ARCH}" = "arm64" ]; then
         SDK_PATH="${XCODE_SDK}"
+    elif [ "${ARCH}" = "arm64-simulator" ]; then
+        SDK_PATH="${XCODE_SIM_SDK}"
     else
         SDK_PATH="${XCODE_SIM_SDK}"
     fi
 
     # 配置 CMake
+    # arm64-simulator 需要使用 arm64 作为架构
+    CMAKE_ARCH="${ARCH}"
+    if [ "${ARCH}" = "arm64-simulator" ]; then
+        CMAKE_ARCH="arm64"
+    fi
+
     cmake -S "${PROTOBUF_ROOT}" -B "${ARCH_BUILD_DIR}" \
         -G "Unix Makefiles" \
         -DCMAKE_SYSTEM_NAME=iOS \
         -DCMAKE_SYSTEM_VERSION="${IOS_MIN_VERSION}" \
-        -DCMAKE_OSX_ARCHITECTURES="${ARCH}" \
+        -DCMAKE_OSX_ARCHITECTURES="${CMAKE_ARCH}" \
         -DCMAKE_OSX_SYSROOT="${SDK_PATH}" \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_INSTALL_PREFIX="${INSTALL_DIR}" \
@@ -141,12 +149,14 @@ fi
 
 # 收集每个架构的库文件路径
 ARM64_LIB=""
+ARM64_SIM_LIB=""
 X86_64_LIB=""
 CATALYST_ARM64_LIB=""
 CATALYST_X86_64_LIB=""
 
 # iOS
 ARM64_LIB=$(find "${BUILD_DIR}/arm64" -name "libprotobuf-lite.a" -type f 2>/dev/null | head -1)
+ARM64_SIM_LIB=$(find "${BUILD_DIR}/arm64-simulator" -name "libprotobuf-lite.a" -type f 2>/dev/null | head -1)
 X86_64_LIB=$(find "${BUILD_DIR}/x86_64" -name "libprotobuf-lite.a" -type f 2>/dev/null | head -1)
 
 # Mac Catalyst
@@ -154,6 +164,7 @@ CATALYST_ARM64_LIB=$(find "${BUILD_DIR}/catalyst-arm64" -name "libprotobuf-lite.
 CATALYST_X86_64_LIB=$(find "${BUILD_DIR}/catalyst-x86_64" -name "libprotobuf-lite.a" -type f 2>/dev/null | head -1)
 
 echo "iOS ARM64 lib: ${ARM64_LIB}"
+echo "iOS ARM64 Simulator lib: ${ARM64_SIM_LIB}"
 echo "iOS x86_64 lib: ${X86_64_LIB}"
 echo "Catalyst ARM64 lib: ${CATALYST_ARM64_LIB}"
 echo "Catalyst x86_64 lib: ${CATALYST_X86_64_LIB}"
@@ -167,7 +178,19 @@ mkdir -p "${XCFRAMEWORK_PATH}/ios-arm64_x86_64-maccatalyst"
 
 # 复制库文件
 cp "${ARM64_LIB}" "${XCFRAMEWORK_PATH}/ios-arm64_armv7/libprotobuf-lite.a"
-cp "${X86_64_LIB}" "${XCFRAMEWORK_PATH}/ios-arm64_x86_64-simulator/libprotobuf-lite.a"
+
+# 合并模拟器库（arm64 + x86_64）
+if [ -n "${ARM64_SIM_LIB}" ] && [ -n "${X86_64_LIB}" ] && [ -f "${ARM64_SIM_LIB}" ] && [ -f "${X86_64_LIB}" ]; then
+    SIM_TEMP_LIB="${OUTPUT_DIR}/temp-sim-libprotobuf-lite.a"
+    lipo -create "${ARM64_SIM_LIB}" "${X86_64_LIB}" -output "${SIM_TEMP_LIB}"
+    echo "Created temp Simulator lib: ${SIM_TEMP_LIB}"
+    lipo -info "${SIM_TEMP_LIB}"
+    cp "${SIM_TEMP_LIB}" "${XCFRAMEWORK_PATH}/ios-arm64_x86_64-simulator/libprotobuf-lite.a"
+    rm -f "${SIM_TEMP_LIB}"
+    echo "Copied Simulator lib to xcframework"
+else
+    echo "ERROR: Simulator libs not found! ARM64_SIM: ${ARM64_SIM_LIB}, X86_64: ${X86_64_LIB}"
+fi
 
 # 合并 Mac Catalyst 库（先合并到临时目录，再复制到最终位置）
 echo "Catalyst ARM64 lib: ${CATALYST_ARM64_LIB}"
